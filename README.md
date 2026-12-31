@@ -7,6 +7,18 @@
 - 📦 代码仓库：https://github.com/mst1332/workbench-2027
 - 🧱 技术栈：原生 HTML + CSS + ES Module（零构建、零依赖） · Supabase（PostgreSQL） · GitHub Pages
 
+## 界面预览（电脑端）
+
+| 今天待办 | 每周复盘 |
+| --- | --- |
+| ![今天待办](docs/screenshots/01-today.png) | ![每周复盘](docs/screenshots/04-review.png) |
+
+| 项目跟进 | 灵感速记 |
+| --- | --- |
+| ![项目跟进](docs/screenshots/03-projects.png) | ![灵感速记](docs/screenshots/02-notes.png) |
+
+> 手机端自动切换为底部标签栏布局；截图里的内容是演示数据。
+
 ---
 
 ## 功能一览
