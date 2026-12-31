@@ -1,7 +1,9 @@
 /**
  * views/review.js —— 「每周复盘」页面
  * 自动统计：这周做完几件事 / 按轻重缓急分布 / 按工作线分布 /
- *           精力花在哪些项目上 / 卡点汇总；还可以写一段周小结（自动保存）
+ *           精力花在哪些项目上（按有效工时）/ 卡点汇总 / 工作阻塞中的任务；
+ *           还能写一段周小结（自动保存）
+ * v1.1：新增有效工时统计（工作日 9:00–12:00、13:30–18:00，周末与阻塞时间不计）
  */
 import {
   getState,
@@ -12,10 +14,13 @@ import {
   lineOf,
   projectName,
   blockedProjects,
+  blockedTasks,
+  openBlock,
   getReview,
   setReviewSummary,
 } from '../store.js';
-import { todayYmd, weekStartOf, addDays, isoToYmd, fmtMD, fmtDateTime, esc, debounce } from '../utils.js';
+import { todayYmd, weekStartOf, addDays, isoToYmd, fmtMD, fmtDateTime, esc, debounce, parseYmd } from '../utils.js';
+import { taskWorkedMs, taskWorkedMsInRange, fmtDuration, fmtDurationShort } from '../time.js';
 import { icon } from '../ui.js';
 
 let anchor = null; // 任意一天，决定当前查看哪一周（null = 本周）
@@ -25,14 +30,21 @@ const LINE_COLOR = { plan: 'var(--blue)', zone: 'var(--purple)', temp: 'var(--te
 
 const inRange = (d, a, b) => d >= a && d <= b;
 
-function barsHtml(rows, total) {
+/**
+ * 横向柱条
+ * rows: [{ label, count, color }]
+ * total: 用来算百分比的分母
+ * opts.fmt: 数值文案（默认 "n 件"）；opts.time: 是否按工时排布（用紧凑时长文案、列宽更宽）
+ */
+function barsHtml(rows, total, opts = {}) {
+  const fmt = opts.fmt || ((r) => `${r.count} 件`);
   const max = Math.max(1, ...rows.map((r) => r.count));
-  return `<div class="bars">${rows
+  return `<div class="bars${opts.time ? ' time' : ''}">${rows
     .map(
       (r) => `<div class="bar-row">
         <span class="lbl">${esc(r.label)}</span>
         <div class="track"><div class="fill" style="width:${Math.round((r.count / max) * 100)}%;background:${r.color}"></div></div>
-        <span class="num">${r.count} 件${total ? ` · ${Math.round((r.count / total) * 100)}%` : ''}</span>
+        <span class="num">${fmt(r)}${total ? ` · ${Math.round((r.count / total) * 100)}%` : ''}</span>
       </div>`
     )
     .join('')}</div>`;
@@ -46,16 +58,37 @@ export function renderReview(root) {
   const we = addDays(ws, 6);
   const isCur = ws === curWeek;
 
-  const done = visible(state.tasks)
+  const allVisible = visible(state.tasks);
+  const done = allVisible
     .filter((t) => t.done && t.doneAt && inRange(isoToYmd(t.doneAt), ws, we))
     .sort((a, b) => String(a.doneAt).localeCompare(String(b.doneAt)));
-  const added = visible(state.tasks).filter((t) => t.createdAt && inRange(isoToYmd(t.createdAt), ws, we)).length;
+  const added = allVisible.filter((t) => t.createdAt && inRange(isoToYmd(t.createdAt), ws, we)).length;
 
   const total = done.length;
   const carriedDone = done.filter((t) => (t.postponed || 0) > 0);
   const avgPostponed = carriedDone.length
     ? (carriedDone.reduce((s, t) => s + (t.postponed || 0), 0) / carriedDone.length).toFixed(1)
     : '0';
+
+  /* ---------- 本周有效工时（周一 00:00 → 下周一 00:00，只算上班时段） ---------- */
+  const wsMs = parseYmd(ws).getTime();
+  const weMs = parseYmd(addDays(ws, 7)).getTime();
+  let weekMs = 0;
+  const projMs = new Map();
+  for (const t of allVisible) {
+    const ms = taskWorkedMsInRange(t, wsMs, weMs);
+    if (ms <= 0) continue;
+    weekMs += ms;
+    const key = t.projectId && projectName(t.projectId) ? t.projectId : '__none__';
+    projMs.set(key, (projMs.get(key) || 0) + ms);
+  }
+  const projRows = [...projMs.entries()]
+    .map(([key, ms]) => ({
+      label: key === '__none__' ? '未挂项目' : projectName(key),
+      count: ms,
+      color: key === '__none__' ? '#8e8e93' : 'var(--blue)',
+    }))
+    .sort((a, b) => b.count - a.count);
 
   const urgRows = URGENCIES.map((u) => ({
     label: u.label,
@@ -69,17 +102,8 @@ export function renderReview(root) {
     color: LINE_COLOR[l.key],
   }));
 
-  // 精力花在哪些项目上：按本周完成的任务所挂项目统计
-  const projMap = new Map();
-  for (const t of done) {
-    const key = t.projectId && projectName(t.projectId) ? t.projectId : '__none__';
-    projMap.set(key, (projMap.get(key) || 0) + 1);
-  }
-  const projRows = [...projMap.entries()]
-    .map(([key, count]) => ({ label: key === '__none__' ? '未挂项目' : projectName(key), count, color: key === '__none__' ? '#8e8e93' : 'var(--blue)' }))
-    .sort((a, b) => b.count - a.count);
-
-  const blocked = blockedProjects();
+  const blockedProj = blockedProjects();
+  const blockedTaskList = blockedTasks();
   const review = getReview(ws);
   const summary = review ? review.summary : '';
 
@@ -102,10 +126,12 @@ export function renderReview(root) {
         <div class="stat-hero">
           <div class="stat-big">${total}<small>件完成</small></div>
           <div class="stat-side">
+            <span>本周投入有效工时 <b>${fmtDuration(weekMs)}</b></span>
             <span>其中 <b>${carriedDone.length}</b> 件曾被顺延过${carriedDone.length ? `（平均顺延 ${avgPostponed} 次）` : ''}</span>
             <span>本周新增待办 <b>${added}</b> 件</span>
           </div>
         </div>
+        <p class="hint" style="margin-top:10px">工时口径：周一至周五 9:00–12:00、13:30–18:00（12:00–13:30 学习时段、周末、工作阻塞期间都不计时）</p>
       </section>
 
       <section class="card">
@@ -120,19 +146,27 @@ export function renderReview(root) {
 
       <section class="card">
         <h2>精力花在哪些项目上</h2>
-        <p class="hint">按「本周完成的任务」所挂的项目统计</p>
-        ${projRows.length ? barsHtml(projRows, total) : '<p class="hint" style="margin-top:8px">本周还没有完成的任务</p>'}
+        <p class="hint">按本周的<b>有效工时</b>统计（含未完成但正在做的任务）</p>
+        ${projRows.length ? barsHtml(projRows, weekMs, { time: true, fmt: (r) => fmtDurationShort(r.count) }) : '<p class="hint" style="margin-top:8px">本周还没有产生工时</p>'}
       </section>
 
       <section class="card">
         <h2>卡点汇总</h2>
         <p class="hint">当前仍卡着的项目（卡点填了内容）</p>
         ${
-          blocked.length
-            ? `<div class="blocker-list">${blocked
+          blockedProj.length
+            ? `<div class="blocker-list">${blockedProj
                 .map((p) => `<div class="blocker-item"><b>${esc(p.name)}</b><span>${esc(p.blocker)}</span></div>`)
                 .join('')}</div>`
             : '<p class="hint" style="margin-top:8px">目前没有卡住的项目</p>'
+        }
+        ${
+          blockedTaskList.length
+            ? `<p class="hint" style="margin-top:14px">工作阻塞中的任务 · ${blockedTaskList.length} 件（计时已暂停）</p>
+               <div class="blocker-list">${blockedTaskList
+                 .map((t) => `<div class="blocker-item"><b>${esc(t.title)}</b><span>${esc((openBlock(t) || {}).reason || '')}</span></div>`)
+                 .join('')}</div>`
+            : ''
         }
       </section>
 
@@ -151,6 +185,7 @@ export function renderReview(root) {
                       <span class="chip chip-${lineOf(t.line).color}" style="height:18px">${lineOf(t.line).short}</span>
                       <span class="chip chip-${urgOf(t.urgency).color}" style="height:18px">${urgOf(t.urgency).label}</span>
                       ${t.projectId && projectName(t.projectId) ? `<span class="chip chip-gray" style="height:18px">${esc(projectName(t.projectId))}</span>` : ''}
+                      <span class="chip chip-blue" style="height:18px">用时 ${fmtDuration(taskWorkedMs(t))}</span>
                       <time>${fmtDateTime(t.doneAt)}</time>
                     </li>`
                   )
