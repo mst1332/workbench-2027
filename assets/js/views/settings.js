@@ -56,7 +56,7 @@ export function renderSettings(root) {
 
       <section class="card">
         <h2>关于</h2>
-        <p class="hint">2027 工作台 v1.1<br>
+        <p class="hint">2027 工作台 v1.2<br>
         三条线优先级：计划工作 › 战区工作 › 临时工作；每条任务再分轻重缓急：急 › 重 › 缓 › 轻。<br>
         有效工时口径：工作日 9:00–12:00、13:30–18:00（12:00–13:30 学习时段、周末、工作阻塞期间不计时）。<br>
         代码在 GitHub 上用 git 管理，以后每次更新 push 上去，线上自动更新。</p>
