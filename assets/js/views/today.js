@@ -1,8 +1,10 @@
 /**
  * views/today.js —— 「今天待办」页面
- * 包含：顶部红色「今天要处理的」（逾期任务 + 卡住的项目）
+ * 包含：顶部红色「今天要处理的」（逾期任务 + 工作阻塞 + 卡住的项目）
  *       快捷添加表单（工作线 / 轻重缓急 / 截止日期 / 挂到项目）
  *       今天（按工作线分组）→ 以后（按日期分组）→ 已完成
+ * v1.1：每条任务显示有效用工时（工作日 9:00–12:00、13:30–18:00，周末不计）；
+ *       支持「工作阻塞」（填原因→停表）和「恢复工作」（继续计时）
  */
 import {
   getState,
@@ -14,7 +16,12 @@ import {
   sortTasks,
   isCarried,
   carriedTasks,
+  blockedTasks,
   blockedProjects,
+  isBlocked,
+  openBlock,
+  blockTask,
+  resumeTask,
   projectName,
   addTask,
   toggleTask,
@@ -23,7 +30,8 @@ import {
   deleteTask,
 } from '../store.js';
 import { todayYmd, isoToYmd, daysBetween, relDateLabel, fmtMD, weekdayOf, esc } from '../utils.js';
-import { icon, toast, CHECK_SVG } from '../ui.js';
+import { taskWorkedMs, fmtDuration } from '../time.js';
+import { icon, toast, openModal, CHECK_SVG } from '../ui.js';
 
 // 快捷添加表单的当前选择（页面重渲染后保留，方便连续录入同类任务）
 const qa = { line: 'plan', urgency: 'heavy', due: '', projectId: '' };
@@ -36,37 +44,58 @@ function rowHtml(t, opt = {}) {
   const pn = projectName(t.projectId);
   const today = todayYmd();
   const showPostponed = carried && (t.postponed || 0) > 0;
+  const blocked = isBlocked(t);
+  const ob = blocked ? openBlock(t) : null;
+  const worked = fmtDuration(taskWorkedMs(t));
 
-  const actions = opt.zone
-    ? `${!t.done ? `<button class="postpone-now" data-act="postpone">顺延到明天 →</button>` : ''}
-       <button class="icon-btn danger" data-act="delete" title="删除">${icon('trash')}</button>`
-    : `${!t.done ? `<button class="icon-btn" data-act="postpone" title="顺延到明天">${icon('arrowRight')}</button>` : ''}
+  // 工时：阻塞中=已停表；已完成=用时；进行中=已用（class live-timer，由 main.js 每 30 秒刷新）
+  let timeHtml;
+  if (blocked) timeHtml = `<span class="t-time paused">⏸ 已停表 · 已用 ${worked}</span>`;
+  else if (t.done) timeHtml = `<span class="t-time">用时 ${worked}</span>`;
+  else timeHtml = `<span class="t-time live-timer" data-tid="${t.id}">已用 ${worked}</span>`;
+
+  let actions;
+  if (t.done) {
+    actions = `<button class="icon-btn danger" data-act="delete" title="删除">${icon('trash')}</button>`;
+  } else if (blocked) {
+    actions = `<button class="resume-now" data-act="resume">${icon('play', 13)}恢复工作</button>
        <button class="icon-btn danger" data-act="delete" title="删除">${icon('trash')}</button>`;
+  } else {
+    const postponeBtn = opt.zone
+      ? `<button class="postpone-now" data-act="postpone">顺延到明天 →</button>`
+      : `<button class="icon-btn" data-act="postpone" title="顺延到明天">${icon('arrowRight')}</button>`;
+    actions = `<button class="icon-btn" data-act="block" title="工作阻塞（暂停计时）">${icon('pause')}</button>
+       ${postponeBtn}
+       <button class="icon-btn danger" data-act="delete" title="删除">${icon('trash')}</button>`;
+  }
 
-  return `<div class="task ${t.done ? 'is-done' : ''} ${carried ? 'is-carried' : ''}" data-id="${t.id}">
+  return `<div class="task ${t.done ? 'is-done' : ''} ${carried ? 'is-carried' : ''} ${blocked ? 'is-blocked-task' : ''}" data-id="${t.id}">
     <button class="check ${t.done ? 'on' : ''}" data-act="toggle" aria-label="${t.done ? '标记为未完成' : '标记为完成'}">${t.done ? CHECK_SVG : ''}</button>
     <div class="task-main">
       <div class="task-title">${esc(t.title)}</div>
       <div class="task-meta">
         ${opt.showLine ? `<span class="chip chip-${lineOf(t.line).color}">${lineOf(t.line).short}</span>` : ''}
         <span class="chip chip-${u.color}">${u.label}</span>
+        ${blocked ? '<span class="chip chip-orange">工作阻塞</span>' : ''}
         ${showPostponed ? `<span class="chip chip-red">顺延 ${t.postponed} 次</span>` : ''}
         ${pn ? `<span class="proj">${icon('projects', 12)}${esc(pn)}</span>` : ''}
         ${opt.showDue && !carried ? `<span class="${t.due < today ? 'due-red' : ''}">${relDateLabel(t.due)}</span>` : ''}
+        ${timeHtml}
       </div>
+      ${blocked && ob ? `<div class="task-block-reason">阻塞原因：${esc(ob.reason)}</div>` : ''}
     </div>
     <div class="task-actions">${actions}</div>
   </div>`;
 }
 
 /** 顶部「今天要处理的」 */
-function zoneHtml(carried, blocked) {
-  if (!carried.length && !blocked.length) {
-    return `<section class="zone-clear">${icon('checkCircle', 18)}<span>今天要处理的：没有逾期任务，也没有卡住的项目。</span></section>`;
+function zoneHtml(carried, blockedProj, blockedTaskList) {
+  const total = carried.length + blockedProj.length + blockedTaskList.length;
+  if (!total) {
+    return `<section class="zone-clear">${icon('checkCircle', 18)}<span>今天要处理的：没有逾期任务、没有工作阻塞，也没有卡住的项目。</span></section>`;
   }
-  const n = carried.length + blocked.length;
   return `<section class="zone">
-    <div class="zone-head"><span class="zone-dot"></span><h2>今天要处理的</h2><span class="zone-count">${n}</span></div>
+    <div class="zone-head"><span class="zone-dot"></span><h2>今天要处理的</h2><span class="zone-count">${total}</span></div>
     ${
       carried.length
         ? `<div class="zone-group">
@@ -76,10 +105,18 @@ function zoneHtml(carried, blocked) {
         : ''
     }
     ${
-      blocked.length
+      blockedTaskList.length
         ? `<div class="zone-group">
-            <div class="zone-sub"><span>卡住的项目 · ${blocked.length} 个</span></div>
-            ${blocked
+            <div class="zone-sub"><span>工作阻塞 · ${blockedTaskList.length} 件</span><span style="font-weight:400;color:var(--text-3)">计时已暂停</span></div>
+            ${blockedTaskList.map((t) => rowHtml(t)).join('')}
+          </div>`
+        : ''
+    }
+    ${
+      blockedProj.length
+        ? `<div class="zone-group">
+            <div class="zone-sub"><span>卡住的项目 · ${blockedProj.length} 个</span></div>
+            ${blockedProj
               .map(
                 (p) => `<div class="zone-proj">
                   <span class="chip chip-red">卡住</span>
@@ -129,7 +166,8 @@ export function renderToday(root) {
 
   const active = visible(state.tasks).filter((t) => !t.done);
   const carried = carriedTasks();
-  const blocked = blockedProjects();
+  const blockedList = blockedTasks();
+  const blockedProj = blockedProjects();
 
   const todayList = active.filter((t) => t.due <= today);
   const futureList = active.filter((t) => t.due > today);
@@ -172,7 +210,7 @@ export function renderToday(root) {
       : '';
 
   root.innerHTML = `<div class="view">
-    ${zoneHtml(carried, blocked)}
+    ${zoneHtml(carried, blockedProj, blockedList)}
 
     <header class="view-head">
       <h1>今天待办</h1>
@@ -204,6 +242,39 @@ export function renderToday(root) {
   </div>`;
 
   bindTodayEvents(root);
+}
+
+/* ---------------- 工作阻塞弹窗 ---------------- */
+
+function openBlockModal(taskId) {
+  const t = getState().tasks.find((x) => x.id === taskId && !x.deleted);
+  if (!t) return;
+  openModal({
+    title: '工作阻塞 · 暂停计时',
+    html: `
+      <p class="hint" style="margin-bottom:12px">「${esc(t.title)}」<br>从此刻起停止计时，直到你点「恢复工作」。写清楚卡在哪儿，回头复盘用得上。</p>
+      <label class="field"><span>阻塞原因（必填）</span><textarea id="block-reason" class="input" rows="3" placeholder="例如：等总部审批预算 / 等门店回传数据…" maxlength="300"></textarea></label>
+      <div class="modal-actions">
+        <button class="btn" data-mact="cancel">取消</button>
+        <button class="btn btn-primary" data-mact="block-ok">开始阻塞</button>
+      </div>
+    `,
+    onMount(modal, close) {
+      const ta = modal.querySelector('#block-reason');
+      modal.querySelector('[data-mact="cancel"]').onclick = close;
+      modal.querySelector('[data-mact="block-ok"]').onclick = () => {
+        const reason = ta.value.trim();
+        if (!reason) {
+          toast('先写一下卡在哪儿');
+          ta.focus();
+          return;
+        }
+        blockTask(taskId, reason);
+        toast('已标记工作阻塞，计时已暂停');
+        close();
+      };
+    },
+  });
 }
 
 /* ---------------- 事件 ---------------- */
@@ -277,6 +348,11 @@ function bindTodayEvents(root) {
     } else if (act === 'postpone') {
       const d = postponeTask(id);
       if (d) toast(`已顺延到 ${relDateLabel(d)}`);
+    } else if (act === 'block') {
+      openBlockModal(id);
+    } else if (act === 'resume') {
+      resumeTask(id);
+      toast('已恢复工作，继续计时');
     } else if (act === 'delete') {
       if (window.confirm('删除这条待办？')) deleteTask(id);
     }
