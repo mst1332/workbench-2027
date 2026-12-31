@@ -1,0 +1,13 @@
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# 依赖与日志
+node_modules/
+*.log
+
+# 本地个人数据（不要提交自己的真实数据）
+*.local.json
+backup-*.json
