@@ -7,6 +7,6 @@
  * 上传的数据会用你在页面「设置」里输入的同步口令做端到端加密，数据库里存的是密文。
  */
 window.WB_CONFIG = {
-  supabaseUrl: '', // 例：https://abcdefghijklm.supabase.co
-  supabaseKey: '', // 例：sb_publishable_xxxxxxxx  或  eyJhbGciOi...（anon key）
+  supabaseUrl: 'https://qmeivgpgrfvvrpdynwdd.supabase.co',
+  supabaseKey: 'sb_publishable_9Jk14EAqrplGQRcAdmNwFQ_4STrCT2t',
 };

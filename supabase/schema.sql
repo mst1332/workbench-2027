@@ -15,6 +15,10 @@ create table if not exists public.workbench_docs (
   updated_at timestamptz not null default now()
 );
 
+-- 允许通过 Data API（anon / authenticated 角色）访问这张表
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table public.workbench_docs to anon, authenticated;
+
 -- 开启行级安全（RLS）
 alter table public.workbench_docs enable row level security;
 
