@@ -1,7 +1,7 @@
 /**
  * main.js —— 入口：搭壳（左侧导航 + 右侧内容 / 手机底部标签栏）、路由、焦点保持、启动
  */
-import { initStore, subscribe, runRollover } from './store.js';
+import { initStore, subscribe, runRollover, getState, isBlocked } from './store.js';
 import { initSync, getSyncInfo, onSyncChange } from './sync.js';
 import { renderToday } from './views/today.js';
 import { renderNotes } from './views/notes.js';
@@ -10,6 +10,7 @@ import { renderReview } from './views/review.js';
 import { renderSettings } from './views/settings.js';
 import { icon } from './ui.js';
 import { todayYmd } from './utils.js';
+import { taskWorkedMs, fmtDuration } from './time.js';
 
 /* ---------------- 导航配置 ---------------- */
 
@@ -160,6 +161,16 @@ function updateSaveNote() {
   el.textContent = `已自动保存 ${d.toLocaleTimeString('zh-CN', { hour12: false })}`;
 }
 
+/* ---------------- 进行中任务的计时文字：每 30 秒原地刷新（不重渲染页面） ---------------- */
+
+function tickTimers() {
+  document.querySelectorAll('.live-timer[data-tid]').forEach((el) => {
+    const t = getState().tasks.find((x) => x.id === el.dataset.tid);
+    if (!t || t.done) return;
+    el.textContent = (isBlocked(t) ? '⏸ 已停表 · 已用 ' : '已用 ') + fmtDuration(taskWorkedMs(t));
+  });
+}
+
 /* ---------------- 启动 ---------------- */
 
 function init() {
@@ -182,7 +193,7 @@ function init() {
 
   renderView();
 
-  // 4. 页面一直开着跨过 0 点：自动顺延
+  // 4. 页面一直开着跨过 0 点：自动顺延；进行中的任务每 30 秒刷新一次「已用」时间
   let lastDay = todayYmd();
   setInterval(() => {
     const d = todayYmd();
@@ -190,9 +201,13 @@ function init() {
       lastDay = d;
       runRollover();
     }
+    tickTimers();
   }, 30000);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) runRollover();
+    if (!document.hidden) {
+      runRollover();
+      tickTimers();
+    }
   });
 }
 

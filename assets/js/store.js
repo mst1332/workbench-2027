@@ -46,8 +46,10 @@ function emptyState() {
 
 function normalize(doc) {
   const d = doc && typeof doc === 'object' ? doc : {};
+  const tasks = Array.isArray(d.tasks) ? d.tasks : [];
   return {
-    tasks: Array.isArray(d.tasks) ? d.tasks : [],
+    // v1.1 之前的老任务没有 blocks 字段，这里补一个空数组（阻塞记录）
+    tasks: tasks.map((t) => (t && !Array.isArray(t.blocks) ? { ...t, blocks: [] } : t)),
     notes: Array.isArray(d.notes) ? d.notes : [],
     projects: Array.isArray(d.projects) ? d.projects : [],
     reviews: Array.isArray(d.reviews) ? d.reviews : [],
@@ -124,7 +126,7 @@ export function runRollover() {
   const today = todayYmd();
   let changed = false;
   for (const t of state.tasks) {
-    if (t.deleted || t.done) continue;
+    if (t.deleted || t.done || isBlocked(t)) continue; // 工作阻塞的任务不参与自动顺延（恢复工作时补算）
     if (!t.due) {
       t.due = today;
       t.updatedAt = nowIso();
@@ -162,6 +164,7 @@ export function addTask({ title, line = 'plan', urgency = 'heavy', due = '', pro
     done: false,
     doneAt: null,
     postponed: 0,
+    blocks: [], // 工作阻塞记录：[{ start, end, reason }]，end 为 null 表示正在阻塞中
     createdAt: nowIso(),
     updatedAt: nowIso(),
     deleted: false,
@@ -186,7 +189,64 @@ export function toggleTask(id) {
   const t = state.tasks.find((x) => x.id === id && !x.deleted);
   if (!t) return;
   t.done = !t.done;
-  t.doneAt = t.done ? nowIso() : null;
+  if (t.done) {
+    // 完成时如果还在「工作阻塞」中，自动结束这段阻塞（阻塞期间本来就不计时）
+    const ob = openBlock(t);
+    const now = nowIso();
+    if (ob) ob.end = now;
+    t.doneAt = now;
+  } else {
+    t.doneAt = null;
+  }
+  t.updatedAt = nowIso();
+  commit();
+}
+
+/* ---------------- 工作阻塞（暂停计时） ---------------- */
+
+/** 这条任务是不是正处在「工作阻塞」状态 */
+export function isBlocked(t) {
+  if (!t || t.deleted || t.done) return false;
+  return Array.isArray(t.blocks) && t.blocks.some((b) => b && !b.end);
+}
+
+/** 正在阻塞中的那条记录 { start, end:null, reason } */
+export function openBlock(t) {
+  if (!t || !Array.isArray(t.blocks)) return null;
+  for (let i = t.blocks.length - 1; i >= 0; i--) {
+    if (t.blocks[i] && !t.blocks[i].end) return t.blocks[i];
+  }
+  return null;
+}
+
+/** 标记为工作阻塞：记下原因，从这一刻起停止计时 */
+export function blockTask(id, reason) {
+  const t = state.tasks.find((x) => x.id === id && !x.deleted);
+  if (!t || t.done || isBlocked(t)) return null;
+  const text = String(reason || '').trim();
+  if (!text) return null;
+  if (!Array.isArray(t.blocks)) t.blocks = [];
+  t.blocks.push({ start: nowIso(), end: null, reason: text });
+  t.updatedAt = nowIso();
+  commit();
+  return t;
+}
+
+/**
+ * 恢复工作：结束当前这段阻塞，从这一刻起继续计时
+ * 阻塞期间任务不参与自动顺延；如果恢复时已经过了截止日，这里补一次顺延（挪到今天、次数 + 跨过的天数）
+ */
+export function resumeTask(id) {
+  const t = state.tasks.find((x) => x.id === id && !x.deleted);
+  if (!t) return;
+  const b = openBlock(t);
+  if (!b) return;
+  b.end = nowIso();
+  const today = todayYmd();
+  if (!t.done && t.due && t.due < today) {
+    t.postponed = (t.postponed || 0) + Math.max(1, daysBetween(t.due, today));
+    t.due = today;
+  }
   t.updatedAt = nowIso();
   commit();
 }
@@ -210,7 +270,7 @@ export function postponeAllCarried() {
   const tomorrow = addDays(today, 1);
   let n = 0;
   for (const t of state.tasks) {
-    if (t.deleted || t.done) continue;
+    if (t.deleted || t.done || isBlocked(t)) continue;
     const carried = (t.due && t.due < today) || ((t.postponed || 0) > 0 && t.due === today);
     if (carried) {
       t.due = tomorrow;
@@ -345,9 +405,9 @@ export function sortTasks(list) {
   });
 }
 
-/** 是不是「逾期 / 顺延过来的」：没做完，且（已过截止日 或 顺延过且截止日就是今天） */
+/** 是不是「逾期 / 顺延过来的」：没做完、没被阻塞，且（已过截止日 或 顺延过且截止日就是今天） */
 export function isCarried(t) {
-  if (!t || t.deleted || t.done) return false;
+  if (!t || t.deleted || t.done || isBlocked(t)) return false;
   const today = todayYmd();
   if (t.due && t.due < today) return true;
   return (t.postponed || 0) > 0 && t.due === today;
@@ -356,6 +416,11 @@ export function isCarried(t) {
 /** 「今天要处理的」里的逾期未完成任务 */
 export function carriedTasks() {
   return sortTasks(visible(state.tasks).filter(isCarried));
+}
+
+/** 正在「工作阻塞」中的任务 */
+export function blockedTasks() {
+  return sortTasks(visible(state.tasks).filter(isBlocked));
 }
 
 /** 「今天要处理的」里卡住的项目（卡点不为空） */

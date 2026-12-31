@@ -23,6 +23,8 @@ export const ICON = {
   check: `${SVG_OPEN}<path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
   checkCircle: `${SVG_OPEN}<circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8 5.2-5.6"/></svg>`,
   alert: `${SVG_OPEN}<path d="M12 4l9 16H3L12 4z"/><path d="M12 10v4M12 17.2v.1"/></svg>`,
+  pause: `${SVG_OPEN}<rect x="7" y="5" width="3.6" height="14" rx="1.4"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.4"/></svg>`,
+  play: `${SVG_OPEN}<path d="M8 5.5v13l10-6.5-10-6.5z"/></svg>`,
 };
 
 /** 打勾图标（直接放进 .check 圆形按钮里用） */
