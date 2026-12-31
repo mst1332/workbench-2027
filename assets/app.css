@@ -278,7 +278,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
   position: relative;
 }
 .task:last-child { border-bottom: none; }
-.task-main { flex: 1; min-width: 0; }
+.task-main { flex: 1; min-width: 0; cursor: pointer; }
 .task-title { font-size: 15px; font-weight: 500; word-break: break-word; }
 .task.is-done .task-title { color: var(--text-3); text-decoration: line-through; }
 .task-meta {
@@ -481,6 +481,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
   pointer-events: none;
 }
 .toast {
+  display: flex; align-items: center; gap: 12px;
   background: rgba(29, 29, 31, 0.92); color: #fff;
   font-size: 13.5px; font-weight: 500;
   padding: 10px 16px; border-radius: 999px;
@@ -489,6 +490,9 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   max-width: 86vw; text-align: center;
 }
+.toast-action { pointer-events: auto; }
+.toast-btn { color: #64d2ff; font-size: 13.5px; font-weight: 700; padding: 2px; white-space: nowrap; }
+.toast-btn:hover { opacity: 0.75; }
 
 /* ---------- 6. 响应式：平板 / 手机 ---------- */
 .tabbar { display: none; }

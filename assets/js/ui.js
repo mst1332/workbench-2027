@@ -36,20 +36,45 @@ export function icon(name, size = 20) {
   return `<span class="ic" style="width:${size}px;height:${size}px">${ICON[name] || ''}</span>`;
 }
 
-/** 轻提示：屏幕下方浮出一条，2.2 秒后淡出 */
-export function toast(msg, ms = 2200) {
+/** 轻提示：屏幕下方浮出一条，自动淡出；opts 传 { duration, action, onAction } 可带一个「撤销」按钮 */
+export function toast(msg, opts = {}) {
+  const { duration = 2200, action = '', onAction = null } = typeof opts === 'number' ? { duration: opts } : opts;
   const root = document.getElementById('toast-root');
   if (!root) return;
   const el = document.createElement('div');
-  el.className = 'toast';
-  el.textContent = msg;
-  root.appendChild(el);
-  setTimeout(() => {
+  el.className = 'toast' + (action && onAction ? ' toast-action' : '');
+
+  const text = document.createElement('span');
+  text.textContent = msg;
+  el.appendChild(text);
+
+  let timer = null;
+  const dismiss = () => {
+    clearTimeout(timer);
     el.style.transition = 'opacity .25s ease, transform .25s ease';
     el.style.opacity = '0';
     el.style.transform = 'translateY(6px)';
     setTimeout(() => el.remove(), 260);
-  }, ms);
+  };
+
+  if (action && onAction) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-btn';
+    btn.textContent = action;
+    btn.addEventListener('click', () => {
+      dismiss();
+      try {
+        onAction();
+      } catch (e) {
+        console.error('[toast] 撤销操作出错', e);
+      }
+    });
+    el.appendChild(btn);
+  }
+
+  root.appendChild(el);
+  timer = setTimeout(dismiss, duration);
 }
 
 /**

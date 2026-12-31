@@ -2,7 +2,7 @@
  * views/notes.js —— 「灵感速记」页面
  * 随手记想法 → 保存 → 可以打多个标签 → 点标签筛选 / 关键词搜索
  */
-import { getState, visible, addNote, deleteNote } from '../store.js';
+import { getState, visible, addNote, deleteNote, undeleteNote } from '../store.js';
 import { esc, relTime, fmtDateTime, parseTags } from '../utils.js';
 import { icon, toast } from '../ui.js';
 
@@ -131,7 +131,17 @@ function bindNotesEvents(root) {
     if (actEl.dataset.act === 'save-note') return saveNote(root);
     if (actEl.dataset.act === 'del-note') {
       const card = actEl.closest('[data-id]');
-      if (card && window.confirm('删除这条记录？')) deleteNote(card.dataset.id);
+      if (!card) return;
+      const nid = card.dataset.id;
+      deleteNote(nid);
+      toast('已删除这条记录', {
+        duration: 7000,
+        action: '撤销',
+        onAction: () => {
+          undeleteNote(nid);
+          toast('已恢复');
+        },
+      });
     }
   };
 }

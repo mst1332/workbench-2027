@@ -264,23 +264,49 @@ export function postponeTask(id) {
   return t.due;
 }
 
-/** 一键把「逾期未完成」的任务全部顺延到明天（顺延次数各 +1） */
+/** 一键把「逾期未完成」的任务全部顺延到明天（顺延次数各 +1）；返回 { count, snapshots }，snapshots 用于撤销 */
 export function postponeAllCarried() {
   const today = todayYmd();
   const tomorrow = addDays(today, 1);
-  let n = 0;
+  const snapshots = [];
   for (const t of state.tasks) {
     if (t.deleted || t.done || isBlocked(t)) continue;
     const carried = (t.due && t.due < today) || ((t.postponed || 0) > 0 && t.due === today);
     if (carried) {
+      snapshots.push({ id: t.id, due: t.due, postponed: t.postponed || 0 });
       t.due = tomorrow;
       t.postponed = (t.postponed || 0) + 1;
       t.updatedAt = nowIso();
-      n++;
     }
   }
-  if (n) commit();
-  return n;
+  if (snapshots.length) commit();
+  return { count: snapshots.length, snapshots };
+}
+
+/** 撤销单条顺延：把截止日和顺延次数改回顺延之前（prev = { due, postponed }） */
+export function undoPostpone(id, prev) {
+  const t = state.tasks.find((x) => x.id === id && !x.deleted);
+  if (!t || !prev) return false;
+  t.due = prev.due;
+  t.postponed = prev.postponed || 0;
+  t.updatedAt = nowIso();
+  commit();
+  return true;
+}
+
+/** 撤销批量顺延（传 postponeAllCarried 返回的 snapshots） */
+export function undoPostpones(snapshots = []) {
+  let k = 0;
+  for (const s of snapshots) {
+    const t = state.tasks.find((x) => x.id === s.id && !x.deleted);
+    if (!t) continue;
+    t.due = s.due;
+    t.postponed = s.postponed || 0;
+    t.updatedAt = nowIso();
+    k++;
+  }
+  if (k) commit();
+  return k;
 }
 
 export function deleteTask(id) {
@@ -289,6 +315,16 @@ export function deleteTask(id) {
   t.deleted = true;
   t.updatedAt = nowIso();
   commit();
+}
+
+/** 撤销删除：把墓碑标记去掉，任务原样复活 */
+export function undeleteTask(id) {
+  const t = state.tasks.find((x) => x.id === id);
+  if (!t || !t.deleted) return false;
+  t.deleted = false;
+  t.updatedAt = nowIso();
+  commit();
+  return true;
 }
 
 /* ---------------- 灵感速记 ---------------- */
@@ -315,6 +351,16 @@ export function deleteNote(id) {
   n.deleted = true;
   n.updatedAt = nowIso();
   commit();
+}
+
+/** 撤销删除：恢复一条被删的速记 */
+export function undeleteNote(id) {
+  const n = state.notes.find((x) => x.id === id);
+  if (!n || !n.deleted) return false;
+  n.deleted = false;
+  n.updatedAt = nowIso();
+  commit();
+  return true;
 }
 
 /* ---------------- 项目跟进 ---------------- */

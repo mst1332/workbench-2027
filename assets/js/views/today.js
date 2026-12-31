@@ -24,10 +24,14 @@ import {
   resumeTask,
   projectName,
   addTask,
+  updateTask,
   toggleTask,
   postponeTask,
   postponeAllCarried,
+  undoPostpone,
+  undoPostpones,
   deleteTask,
+  undeleteTask,
 } from '../store.js';
 import { todayYmd, isoToYmd, daysBetween, relDateLabel, fmtMD, weekdayOf, esc } from '../utils.js';
 import { taskWorkedMs, fmtDuration } from '../time.js';
@@ -71,7 +75,7 @@ function rowHtml(t, opt = {}) {
 
   return `<div class="task ${t.done ? 'is-done' : ''} ${carried ? 'is-carried' : ''} ${blocked ? 'is-blocked-task' : ''}" data-id="${t.id}">
     <button class="check ${t.done ? 'on' : ''}" data-act="toggle" aria-label="${t.done ? '标记为未完成' : '标记为完成'}">${t.done ? CHECK_SVG : ''}</button>
-    <div class="task-main">
+    <div class="task-main" data-act="edit" title="点击编辑这条待办">
       <div class="task-title">${esc(t.title)}</div>
       <div class="task-meta">
         ${opt.showLine ? `<span class="chip chip-${lineOf(t.line).color}">${lineOf(t.line).short}</span>` : ''}
@@ -277,6 +281,85 @@ function openBlockModal(taskId) {
   });
 }
 
+/* ---------------- 编辑待办弹窗（点任务文字打开；误点顺延后可在这里把截止日改回今天） ---------------- */
+
+function shortText(s, n = 14) {
+  const str = String(s || '');
+  return str.length > n ? str.slice(0, n) + '…' : str;
+}
+
+function openEditModal(taskId) {
+  const t = getState().tasks.find((x) => x.id === taskId && !x.deleted);
+  if (!t) return;
+  const projects = visible(getState().projects);
+  let mline = t.line;
+  let murg = t.urgency;
+
+  openModal({
+    title: '编辑待办',
+    html: `
+      <label class="field"><span>任务</span><input id="ef-title" class="input" value="${esc(t.title)}" maxlength="200" /></label>
+      <div class="field"><span>工作线</span>
+        <div class="seg" data-mseg="line">
+          ${LINES.map((l) => `<button type="button" data-mline="${l.key}" class="${mline === l.key ? 'on' : ''}">${l.label}</button>`).join('')}
+        </div>
+      </div>
+      <div class="field"><span>轻重缓急</span>
+        <div class="seg" data-mseg="urgency">
+          ${URGENCIES.map((u) => `<button type="button" data-murg="${u.key}" class="${murg === u.key ? 'on' : ''}">${u.label}</button>`).join('')}
+        </div>
+      </div>
+      <div class="field"><span>截止日期</span>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input id="ef-due" type="date" class="input" style="flex:1" value="${t.due || todayYmd()}" />
+          <button type="button" class="btn btn-sm" data-mact="due-today">设为今天</button>
+        </div>
+      </div>
+      <label class="field"><span>挂到项目</span>
+        <select id="ef-project" class="input">
+          <option value="">不挂项目</option>
+          ${projects.map((p) => `<option value="${p.id}" ${t.projectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+        </select>
+      </label>
+      <div class="modal-actions">
+        <button class="btn" data-mact="cancel">取消</button>
+        <button class="btn btn-primary" data-mact="save">保存</button>
+      </div>
+    `,
+    onMount(modal, close) {
+      modal.querySelectorAll('[data-mline], [data-murg]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (btn.dataset.mline) mline = btn.dataset.mline;
+          if (btn.dataset.murg) murg = btn.dataset.murg;
+          btn.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === btn));
+        });
+      });
+      modal.querySelector('[data-mact="due-today"]').onclick = () => {
+        modal.querySelector('#ef-due').value = todayYmd();
+      };
+      modal.querySelector('[data-mact="cancel"]').onclick = close;
+      modal.querySelector('[data-mact="save"]').onclick = () => {
+        const title = modal.querySelector('#ef-title').value.trim();
+        if (!title) {
+          toast('标题不能为空');
+          modal.querySelector('#ef-title').focus();
+          return;
+        }
+        const due = modal.querySelector('#ef-due').value || todayYmd();
+        updateTask(t.id, {
+          title,
+          line: mline,
+          urgency: murg,
+          due,
+          projectId: modal.querySelector('#ef-project').value,
+        });
+        toast('已保存');
+        close();
+      };
+    },
+  });
+}
+
 /* ---------------- 事件 ---------------- */
 
 function submitAdd(root) {
@@ -331,8 +414,17 @@ function bindTodayEvents(root) {
 
     if (act === 'add-task') return submitAdd(root);
     if (act === 'postpone-all') {
-      const n = postponeAllCarried();
-      if (n) toast(`已把 ${n} 件顺延到明天`);
+      const res = postponeAllCarried();
+      if (res.count) {
+        toast(`已把 ${res.count} 件顺延到明天`, {
+          duration: 7000,
+          action: '撤销',
+          onAction: () => {
+            undoPostpones(res.snapshots);
+            toast('已撤销顺延');
+          },
+        });
+      }
       return;
     }
     if (act === 'go-project') {
@@ -346,15 +438,38 @@ function bindTodayEvents(root) {
     if (act === 'toggle') {
       toggleTask(id);
     } else if (act === 'postpone') {
+      const t = getState().tasks.find((x) => x.id === id && !x.deleted);
+      if (!t) return;
+      const prev = { due: t.due, postponed: t.postponed || 0 };
       const d = postponeTask(id);
-      if (d) toast(`已顺延到 ${relDateLabel(d)}`);
+      if (d) {
+        toast(`已顺延到 ${relDateLabel(d)}`, {
+          duration: 7000,
+          action: '撤销',
+          onAction: () => {
+            undoPostpone(id, prev);
+            toast('已撤销顺延');
+          },
+        });
+      }
     } else if (act === 'block') {
       openBlockModal(id);
     } else if (act === 'resume') {
       resumeTask(id);
       toast('已恢复工作，继续计时');
+    } else if (act === 'edit') {
+      openEditModal(id);
     } else if (act === 'delete') {
-      if (window.confirm('删除这条待办？')) deleteTask(id);
+      const t = getState().tasks.find((x) => x.id === id && !x.deleted);
+      deleteTask(id);
+      toast(`已删除「${shortText(t ? t.title : '', 14)}」`, {
+        duration: 7000,
+        action: '撤销',
+        onAction: () => {
+          undeleteTask(id);
+          toast('已恢复');
+        },
+      });
     }
   };
 }
